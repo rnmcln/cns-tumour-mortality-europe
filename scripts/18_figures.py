@@ -9,9 +9,10 @@ available. Encoding used throughout:
 Lancet number style (midline decimal point, minus sign) in all text and tick labels.
 
 Main figures
-  Figure 1  components of the change in malignant deaths (Europe); age-standardised rates by definition
-  Figure 2  country ranks on both definitions, 2020-22; change in age-standardised rates by country
-  Figure 3  the behaviour-code component: countries, subcodes, registry comparisons (England, Belgium)
+  Figure 1  country ranks on both definitions, 2020-22; absolute change in age-standardised rates by country and the
+            paired difference between definitions
+  Figure 2  components of the change in malignant deaths (Europe); age-standardised rates by definition
+  Figure 3  benign/uncertain-coded rate changes: countries, subcodes, registry comparisons (England, Belgium)
   Figure 4  observed and projected deaths
 Supplementary figures S1-S7 (ratios, back-test errors, observed/expected 2020-23, D43 in four countries,
 regions, chained components, components by country).
@@ -52,6 +53,8 @@ def lancet(s):
 
 
 def num(x, d=0, sign=False):
+    if round(x, d) == 0:
+        x = 0.0
     s = f'{x:+,.{d}f}' if sign else f'{x:,.{d}f}'
     return s.replace('-', MINUS).replace('.', DOT)
 
@@ -122,7 +125,7 @@ def fig1():
     rows = [('Population size', m.population_size, b.loc[('Europe', 'MAL', 'population_size')], DARK),
             ('Age–sex structure', m.age_sex_structure, b.loc[('Europe', 'MAL', 'age_sex_structure')], DARK),
             ('Combined-code mortality', c.rates, b.loc[('Europe', 'COMP', 'rates')], DARK),
-            ('Behaviour-code component', cod.rates, b.loc[('Europe', 'CODING', 'rates')], ACCENT),
+            ('Declining benign/uncertain-\ncoded death rates', cod.rates, b.loc[('Europe', 'CODING', 'rates')], ACCENT),
             ('Total change', m.deaths_1 - m.deaths_0, b.loc[('Europe', 'MAL', 'change')], BLACK)]
     assert abs(sum(r[1] for r in rows[:4]) - rows[4][1]) < 1
     fig = plt.figure(figsize=(170 * MM, 58 * MM))
@@ -147,6 +150,9 @@ def fig1():
     s = pd.read_csv(T / 'asr_series.csv')
     eu = s[(s.series == 'Set L (WHO)') & (s.unit == 'Set L')].set_index('year')
     ax = fig.add_axes([0.66, 0.16, 0.22, 0.76])
+    for x0, x1, lab in [(2003, 2005, '2003–05'), (2020, 2022, '2020–22')]:   # windows of the decomposition
+        ax.axvspan(x0 - 0.5, x1 + 0.5, color=FAINT, lw=0, zorder=0)
+        ax.text((x0 + x1) / 2, 0.25, lab, ha='center', va='bottom', fontsize=6.0, color=DARK)
     items = []
     for o in ['COMP', 'MAL', 'BU']:
         lab, col = OUT[o]
@@ -156,10 +162,10 @@ def fig1():
     ax.set_ylim(0, 10)
     tick_fmt(ax, 'y')
     ax.set_ylabel('Age-standardised rate per 100,000')
-    ax.set_xlim(2003, eu.index.max())
+    ax.set_xlim(2002.5, eu.index.max() + 0.5)
     years_axis(ax, [2003, 2008, 2013, 2018, 2022])
     panel_label(ax, 'B', -0.3)
-    save(fig, 'fig1_overview')
+    save(fig, 'fig2_overview')
 
 
 # --------------------------------------------------------------------------------------------- figure 2
@@ -170,7 +176,7 @@ def fig2():
     tr = pd.read_csv(T / 'comparison_trend_direction.csv')
     n = len(r)
     fig = plt.figure(figsize=(170 * MM, 112 * MM))
-    ax = fig.add_axes([0.13, 0.09, 0.20, 0.85])
+    ax = fig.add_axes([0.10, 0.09, 0.14, 0.85])
     for t in r.itertuples():
         sig = abs(t.rank_diff) >= 5 and (t.rank_diff_lo > 0 or t.rank_diff_hi < 0)
         col = (ACCENT if t.rank_diff > 0 else DARK) if sig else LIGHT
@@ -188,28 +194,44 @@ def fig2():
     for sp in ['left', 'bottom', 'top', 'right']:
         ax.spines[sp].set_visible(False)
     ax.tick_params(axis='x', length=0)
-    panel_label(ax, 'A', -0.62, 1.0)
-    ax = fig.add_axes([0.66, 0.09, 0.31, 0.85])
-    tr = tr.assign(d=tr.pct_MAL - tr.pct_COMP).sort_values('d', ascending=False).reset_index(drop=True)
-    y = np.arange(len(tr))
-    for yy, t in zip(y, tr.itertuples()):
-        ax.hlines(yy - 0.17, t.pct_MAL_lo, t.pct_MAL_hi, color=MID, lw=0.6)
-        ax.hlines(yy + 0.17, t.pct_COMP_lo, t.pct_COMP_hi, color=BLACK, lw=0.6)
-    ax.plot(tr.pct_MAL, y - 0.17, 'o', color=MID, mfc='white', ms=3, mew=0.7)
-    ax.plot(tr.pct_COMP, y + 0.17, 's', color=BLACK, ms=2.6)
+    panel_label(ax, 'A', -0.78, 1.0)
+    pcs = pd.read_csv(T / 'revision_paired_contrasts.csv')
+    pcs = pcs[pcs.end_period == '2020-2022'].copy()
+    tot = pcs[pcs.unit == 'Set L total']
+    cty = pcs[pcs.unit != 'Set L total'].sort_values('paired_diff').reset_index(drop=True)
+    tb = pd.concat([tot, cty], ignore_index=True)
+    y = np.arange(len(tb)).astype(float)
+    y[1:] += 0.8                                                        # gap below the pooled row
+    lab = ['All 26 countries'] + [NAMES[g] for g in cty.unit]
+    ax = fig.add_axes([0.51, 0.09, 0.24, 0.85])
+    for yy, t in zip(y, tb.itertuples()):
+        ax.hlines(yy - 0.17, t.chg_MAL_lo, t.chg_MAL_hi, color=MID, lw=0.6)
+        ax.hlines(yy + 0.17, t.chg_COMP_lo, t.chg_COMP_hi, color=BLACK, lw=0.6)
+    ax.plot(tb.chg_MAL, y - 0.17, 'o', color=MID, mfc='white', ms=3, mew=0.7)
+    ax.plot(tb.chg_COMP, y + 0.17, 's', color=BLACK, ms=2.6)
     ax.axvline(0, color=LIGHT, lw=0.5, zorder=0)
     ax.set_yticks(y)
-    ax.set_yticklabels([NAMES[g] for g in tr.geo], fontsize=6.3)
-    ax.set_ylim(len(tr) - 0.4, -1.6)
+    ax.set_yticklabels(lab, fontsize=6.3)
+    ax.get_yticklabels()[0].set_fontweight('bold')
+    ax.set_ylim(y.max() + 0.6, -1.6)
     ax.tick_params(axis='y', length=0)
     ax.spines['left'].set_visible(False)
-    t0 = tr.iloc[0]
-    ax.text(t0.pct_MAL, -0.95, 'Malignant', color=MID, fontsize=6.3, ha='center', va='bottom')
-    ax.text(t0.pct_COMP, -0.95, 'Combined codes', color=BLACK, fontsize=6.3, ha='center', va='bottom')
-    ax.xaxis.set_major_formatter(mt.FuncFormatter(lambda v, _: num(v, 0)))
-    ax.set_xlabel('Change in age-standardised rate, 2003–05 to 2020–22 (%)')
-    panel_label(ax, 'B', -0.36, 1.0)
-    save(fig, 'fig2_comparisons')
+    ax.text(tb.chg_MAL.iloc[0] + 0.1, -0.95, 'Malignant', color=MID, fontsize=6.3, ha='left', va='bottom')
+    ax.text(tb.chg_COMP.iloc[0] - 0.1, -0.95, 'Combined codes', color=BLACK, fontsize=6.3, ha='right', va='bottom')
+    ax.xaxis.set_major_formatter(mt.FuncFormatter(lambda v, _: num(v, 1)))
+    ax.set_xlabel('Change in age-standardised rate\nper 100,000, 2003–05 to 2020–22')
+    panel_label(ax, 'B', -0.42, 1.0)
+    ax = fig.add_axes([0.80, 0.09, 0.17, 0.85])
+    ax.hlines(y, tb.paired_diff_lo, tb.paired_diff_hi, color=ACCENT, lw=0.6)
+    ax.plot(tb.paired_diff, y, 'o', color=ACCENT, ms=3)
+    ax.axvline(0, color=LIGHT, lw=0.5, zorder=0)
+    ax.set_yticks([])
+    ax.set_ylim(y.max() + 0.6, -1.6)
+    ax.spines['left'].set_visible(False)
+    ax.xaxis.set_major_formatter(mt.FuncFormatter(lambda v, _: num(v, 1)))
+    ax.set_xlabel('Paired difference, combined\nminus malignant (per 100,000)')
+    panel_label(ax, 'C', -0.08, 1.0)
+    save(fig, 'fig1_comparisons')
 
 
 # --------------------------------------------------------------------------------------------- figure 3
@@ -337,20 +359,32 @@ def fig3():
     ax.xaxis.set_major_formatter(mt.FuncFormatter(lambda v, _: num(v, 0)))
     ax.set_xlabel('Rate component (deaths per year)')
     panel_label(ax, 'B', -0.62)
-    # C: deaths per registration, England and Belgium
-    ax = fig.add_axes([0.09, 0.07, 0.30, 0.38])
-    er = pd.read_csv(T / 'registry_england_ratios.csv')
-    bc = pd.read_csv(T / 'registry_belgium_counts.csv')
+    # C: deaths per registration, England (deaths of residents of England, 2013-17; registrations in England)
+    em = pd.read_csv(T / 'registry_england_matched.csv')
+    em = em[em.kind == 'ratio']
+    ax = fig.add_axes([0.09, 0.07, 0.17, 0.38])
     items = []
     for g, col, lab in [('D43', ACCENT, 'D43'), ('MAL', MID, 'Malignant')]:
-        e = er[(er.group == g) & er.year.between(2009, 2017)].sort_values('year')
-        ax.plot(e.year, e.mi_ratio, '-o', color=col, ms=2.4, lw=0.75)
-        items.append((e.mi_ratio.iloc[-1], f'{lab}, England', col, e.year.max()))
-        bg = {'D43': 'D43', 'MAL': 'MAL'}[g]
-        b = bc[bc.group == bg].sort_values('year')
+        e = em[em.group == g].sort_values('year')
+        ax.plot(e.year, e.ratio_E, '-o', color=col, ms=2.4, lw=0.75)
+        items.append((e.ratio_E.iloc[-1], lab, col, e.year.max()))
+    ax.set_ylim(0.5, 1.2)
+    ax.axhline(1, color=FAINT, lw=0.5, zorder=0)
+    ax.set_xlim(2013, 2017)
+    years_axis(ax, [2013, 2015, 2017])
+    end_labels(ax, 2017, items, gap=0.05, dx=0.25)
+    tick_fmt(ax, 'y', 1)
+    ax.set_ylabel('Ratio of age-standardised rates,\ndeaths to registrations')
+    panel_label(ax, 'C', -0.45)
+    # D: deaths per registration, Belgium (counts at ages 20 years and older)
+    bc = pd.read_csv(T / 'registry_belgium_counts.csv')
+    ax = fig.add_axes([0.40, 0.07, 0.17, 0.38])
+    items = []
+    for g, col, lab in [('D43', ACCENT, 'D43'), ('MAL', MID, 'Malignant')]:
+        b = bc[bc.group == g].sort_values('year')
         ratio = b.deaths / b.registrations
-        ax.plot(b.year, ratio, '--o', color=col, ms=2.4, mfc='white', lw=0.75, dashes=(3, 1.5))
-        items.append((ratio.iloc[-1], f'{lab}, Belgium', col))
+        ax.plot(b.year, ratio, '-o', color=col, ms=2.4, mfc='white', lw=0.75)
+        items.append((ratio.iloc[-1], lab, col, b.year.max()))
     ax.set_yscale('log')
     ax.set_yticks([0.5, 1, 2, 3])
     ax.yaxis.set_minor_locator(mt.NullLocator())
@@ -358,12 +392,13 @@ def fig3():
     ax.set_ylim(0.45, 3.6)
     ax.axhline(1, color=FAINT, lw=0.5, zorder=0)
     ax.set_xlim(2004, 2020)
-    years_axis(ax, [2004, 2008, 2012, 2016, 2020])
+    years_axis(ax, [2004, 2012, 2020])
     end_labels(ax, 2020, items, gap=0.07, log=True, dx=0.5)
-    ax.set_ylabel('Deaths per registration')
-    panel_label(ax, 'C', -0.2)
-    # D: site unspecified, England
-    ax = fig.add_axes([0.66, 0.07, 0.20, 0.38])
+    ax.set_ylabel('Ratio of counts, deaths to registrations')
+    panel_label(ax, 'D', -0.38)
+    # E: site unspecified, England
+    er = pd.read_csv(T / 'registry_england_ratios.csv')
+    ax = fig.add_axes([0.73, 0.07, 0.15, 0.38])
     e = er[(er.group == 'C71') & er.year.between(2009, 2017)].sort_values('year')
     items = []
     for c, col, lab in [('c719', DARK, 'C71.9'), ('d432', ACCENT, 'D43.2')]:
@@ -376,8 +411,8 @@ def fig3():
     ax.set_xlim(2009, 2017)
     years_axis(ax, [2009, 2011, 2013, 2015, 2017])
     ax.set_ylabel('Coded to unspecified site (%)')
-    panel_label(ax, 'D', -0.38)
-    save(fig, 'fig3_behaviour_code')
+    panel_label(ax, 'E', -0.5)
+    save(fig, 'fig3_code_groups')
 
 
 # --------------------------------------------------------------------------------------------- figure 4
@@ -405,6 +440,12 @@ def fig4():
         ax.fill_between(rng_.index, rng_['min'] / 1000, rng_['max'] / 1000, color=FAINT, lw=0)
         ax.fill_between(bsl.index, bsl.pi_lo / 1000, bsl.pi_hi / 1000, color=LIGHT, lw=0)
         ax.plot(bsl.index, bsl.deaths / 1000, color=BLACK, lw=0.9)
+        if o == 'MAL':                                    # direct labels for the two bands
+            yb = bsl.loc[2030]
+            ax.annotate('95% interval,\nfixed rates', (2030, yb.pi_lo / 1000), xytext=(2032, yb.pi_lo / 1000 - 6.5),
+                        fontsize=5.8, color=DARK, ha='center', va='top', arrowprops=dict(arrowstyle='-', lw=0.4, color=MID))
+            ax.annotate('Population\nvariants', (2037, rng_.loc[2037, 'max'] / 1000), xytext=(2027, rng_.loc[2037, 'max'] / 1000 + 1.6),
+                        fontsize=5.8, color=DARK, ha='center', va='bottom', arrowprops=dict(arrowstyle='-', lw=0.4, color=MID))
         items = [(bsl.deaths.iloc[-1] / 1000, 'Constant, 2015\u201319', BLACK, bsl.index.max())]
         s = s5[s5.outcome == o].groupby('year').deaths.sum()
         ax.plot(s.index, s / 1000, color=ACCENT, lw=0.8)

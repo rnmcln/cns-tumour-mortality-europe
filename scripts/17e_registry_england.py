@@ -14,6 +14,11 @@ Inputs
 - WHO Mortality Database, country code 4310 (United Kingdom, England and Wales): deaths by underlying cause
   (fourth character), sex and age, 2001-2020 (same raw files as step 8).
 Registry and death data refer to England and to England and Wales respectively (Wales: about 5% of the population).
+- Revision (deviations table, entry 27): deaths of residents of England by underlying cause, sex and age, registration years
+  2013-2023, from the ONS Nomis dataset NM_161_1 (data/raw/ons_nomis/mortsa_england_cns.csv, step 2d). For the
+  years 2013-2017 deaths and registrations then refer to the same geography (measure 'mortality_E'); this matched
+  comparison is the primary registry comparison for England, and the 2009-2017 comparison with deaths in England
+  and Wales is retained as a sensitivity analysis.
 
 Outputs (output/tables)
 - registry_england_counts.csv: registrations (England) and deaths (England and Wales) by year, sex, age group, code group
@@ -21,6 +26,8 @@ Outputs (output/tables)
 - registry_england_trends.csv: average annual percentage change 2009-2017 from Poisson regression of counts on
   calendar year with age-sex terms and log population offset; 95% CI with quasi-Poisson (Pearson) scale
 - registry_england_ratios.csv: mortality to incidence ratios of age-standardised rates and subcode shares by year
+- registry_england_matched.csv: England deaths (residents) against England registrations, 2013-2017: trends,
+  trend differences and death-to-registration ratios (revision)
 """
 import io
 import re
@@ -37,6 +44,8 @@ REG = RAW / 'registry_england'
 TAB = OUTPUT / 'tables'
 GRID = [0, 15] + list(range(20, 90, 5))
 YEARS = list(range(2009, 2018))
+YEARS_M = list(range(2013, 2018))                        # years with England deaths by residence and registrations
+POPSET = {'incidence': 'E', 'mortality': 'EW', 'mortality_E': 'E'}
 CODES3 = ['C70', 'C71', 'C72', 'D32', 'D33', 'D42', 'D43']
 CODES4 = ['C71.9', 'D43.0', 'D43.1', 'D43.2']
 GROUPS = {'MAL': ['C70', 'C71', 'C72'], 'C71': ['C71'], 'C71.9': ['C71.9'], 'D43': ['D43'], 'D43.2': ['D43.2'],
@@ -167,6 +176,22 @@ def deaths_ew():
     return o[['year', 'code', 'sex', 'age', 'n']]
 
 
+def deaths_england():
+    """ONS Nomis NM_161_1: deaths of residents of England by cause, sex and age (registration years)."""
+    d = pd.read_csv(RAW / 'ons_nomis' / 'mortsa_england_cns.csv')
+    d['code'] = d.CAUSE_OF_DEATH_NAME.str.split(' ').str[0]
+    lower = {1: 0, 2: 1, **{a: 5 * (a - 2) for a in range(3, 21)}}     # 3 = 5-9, ..., 19 = 85-89, 20 = 90+
+    d['age'] = d.AGE.map(lower).map(to_grid)
+    o = d[d.code.isin(CODES3 + CODES4)].groupby(['DATE', 'code', 'GENDER', 'age'], as_index=False).OBS_VALUE.sum()
+    o = o.rename(columns={'DATE': 'year', 'GENDER': 'sex', 'OBS_VALUE': 'n'})
+    # consistency: the fourth-character codes sum to no more than their three-character parent
+    for c3 in ['C71', 'D43']:
+        a = o[o.code == c3].n.sum()
+        b = o[o.code.str.startswith(c3 + '.')].n.sum()
+        assert b <= a + 0.5, (c3, a, b)
+    return o[['year', 'code', 'sex', 'age', 'n']]
+
+
 def population():
     z = zipfile.ZipFile(REG / 'ons_pop_detailed_2001_2020.zip')
     name = 'MYEB1_detailed_population_estimates_series_UK_(2020_geog20).csv'
@@ -194,7 +219,7 @@ def asr(df, pop):
     w = w / w.sum()
     m = df.groupby(['measure', 'group', 'year', 'age'], as_index=False).n.sum().merge(
         pop.groupby(['popset', 'year', 'age'], as_index=False)['pop'].sum(), on=['year', 'age'], how='left')
-    m = m[((m.measure == 'incidence') & (m.popset == 'E')) | ((m.measure == 'mortality') & (m.popset == 'EW'))]
+    m = m[m.popset == m.measure.map(POPSET)]
     m['w'] = m.age.map(w)
     m['r'] = m.n / m['pop'] * m.w * 1e5
     out = m.groupby(['measure', 'group', 'year'], as_index=False).agg(asr=('r', 'sum'), n=('n', 'sum'))
@@ -203,7 +228,7 @@ def asr(df, pop):
 
 def trend(df, pop, measure, group, years, step=None):
     s = df[(df.measure == measure) & (df.group == group) & df.year.isin(years)]
-    ps = pop[pop.popset == ('E' if measure == 'incidence' else 'EW')]
+    ps = pop[pop.popset == POPSET[measure]]
     s = s.merge(ps, on=['year', 'sex', 'age'])
     s = s[s['pop'] > 0]
     X = pd.get_dummies(s[['age', 'sex']].astype(str), drop_first=True).astype(float)
@@ -223,13 +248,13 @@ def trend(df, pop, measure, group, years, step=None):
     return out
 
 
-def trend_difference(df, pop, group, years):
+def trend_difference(df, pop, group, years, mort='mortality'):
     """Difference between the mortality and the incidence trend (ratio of annual rate ratios) from one Poisson model
     with measure-specific age-sex terms and a measure x year interaction; quasi-Poisson scale."""
     parts = []
-    for m, ps in (('incidence', 'E'), ('mortality', 'EW')):
+    for m, ps in (('incidence', 'E'), (mort, POPSET[mort])):
         s = df[(df.measure == m) & (df.group == group) & df.year.isin(years)].merge(pop[pop.popset == ps], on=['year', 'sex', 'age'])
-        parts.append(s[s['pop'] > 0].assign(mort=float(m == 'mortality')))
+        parts.append(s[s['pop'] > 0].assign(mort=float(m != 'incidence')))
     s = pd.concat(parts, ignore_index=True)
     X = pd.get_dummies((s.measure + '_' + s.age.astype(str) + '_' + s.sex.astype(str)).to_frame('cell'), drop_first=True).astype(float)
     X['year_c'] = s.year - years[0]
@@ -237,13 +262,42 @@ def trend_difference(df, pop, group, years):
     X = sm.add_constant(X)
     fit = sm.GLM(s.n, X, family=sm.families.Poisson(), offset=np.log(s['pop'])).fit(scale='X2')
     b, se = fit.params['year_mort'], fit.bse['year_mort']
-    return {'group': group, 'years': f'{years[0]}-{years[-1]}', 'ratio_pct': 100 * (np.exp(b) - 1),
+    return {'group': group, 'years': f'{years[0]}-{years[-1]}', 'deaths': mort, 'ratio_pct': 100 * (np.exp(b) - 1),
             'lo': 100 * (np.exp(b - 1.96 * se) - 1), 'hi': 100 * (np.exp(b + 1.96 * se) - 1)}
+
+
+def matched(reg, dth, dte, pop):
+    """Revision (deviations table, entry 27): registrations and deaths of residents of England, 2013-2017, same geography."""
+    allm = pd.concat([reg, dth, dte[dte.year.isin(range(2013, 2024))]], ignore_index=True)
+    allm.to_csv(TAB / 'registry_england_counts_matched.csv', index=False)
+    a = asr(allm, pop)
+    rows = []
+    for g in GROUPS:
+        for m in ['incidence', 'mortality_E', 'mortality']:
+            t = trend(allm, pop, m, g, YEARS_M)
+            rows.append({'kind': 'trend', 'measure': m, **t})
+        rows.append({'kind': 'difference', **trend_difference(allm, pop, g, YEARS_M, 'mortality_E')})
+        rows.append({'kind': 'difference', **trend_difference(allm, pop, g, YEARS_M, 'mortality')})
+        rows.append({'kind': 'trend_2013_2023', 'measure': 'mortality_E', **trend(allm, pop, 'mortality_E', g, list(range(2013, 2024)))})
+    for y in YEARS_M:
+        for g in GROUPS:
+            r = a[(a.year == y) & (a.group == g)].set_index('measure')
+            rows.append({'kind': 'ratio', 'group': g, 'year': y, 'asr_incidence': r.asr['incidence'],
+                         'asr_mortality_E': r.asr['mortality_E'], 'asr_mortality_EW': r.asr['mortality'],
+                         'ratio_E': r.asr['mortality_E'] / r.asr['incidence'],
+                         'ratio_EW': r.asr['mortality'] / r.asr['incidence'],
+                         'n_deaths_E': r.n['mortality_E'], 'n_deaths_EW': r.n['mortality'], 'n_registrations': r.n['incidence']})
+    out = pd.DataFrame(rows)
+    out.to_csv(TAB / 'registry_england_matched.csv', index=False)
+    pd.set_option('display.width', 250)
+    print(out[out.kind.isin(['trend', 'difference'])][['kind', 'measure', 'deaths', 'group', 'aapc', 'lo', 'hi', 'ratio_pct']].round(2).to_string(index=False))
+    print(out[(out.kind == 'ratio') & out.year.isin([2013, 2017])][['group', 'year', 'ratio_E', 'ratio_EW', 'n_deaths_E', 'n_deaths_EW']].round(3).to_string(index=False))
 
 
 def main():
     reg = group_counts(registrations()).assign(measure='incidence')
     dth = group_counts(deaths_ew()).assign(measure='mortality')
+    dte = group_counts(deaths_england()).assign(measure='mortality_E')
     eng, ew = population()
     pop = pd.concat([eng.assign(popset='E'), ew.assign(popset='EW')], ignore_index=True)
     allc = pd.concat([reg, dth], ignore_index=True)
@@ -274,6 +328,7 @@ def main():
                    'bu_share_dth': g[('mortality', 'BU')] / g[('mortality', 'COMP')]})
     piv = piv.merge(pd.DataFrame(sh), on='year', how='left')
     piv.to_csv(TAB / 'registry_england_ratios.csv', index=False)
+    matched(reg, dth, dte, pop)
     pd.set_option('display.width', 200)
     print(a[a.year.isin([2009, 2017])].pivot_table(index='group', columns=['measure', 'year'], values='asr').round(2))
     print(tr.round(2).to_string(index=False))

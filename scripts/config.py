@@ -53,7 +53,8 @@ ESP2013_FULL = dict(zip(list(range(0, 100, 5)), [5000, 5500, 5500, 5500, 6000, 6
                                                  7000, 6500, 6000, 5500, 5000, 4000, 2500, 1500, 800, 200]))
 # elementary death groups in the analysis panel
 GROUPS = ['MAL', 'MAL_UNSPEC', 'MAL_3CHAR', 'D32', 'D33', 'D42', 'D43', 'CALL', 'R', 'ALL',
-          'D43_2', 'D43_01', 'D43_OTH', 'C71_9', 'C79_3', 'C80', 'R90_0', 'SELLAR', 'DALL']
+          'D43_2', 'D43_01', 'D43_OTH', 'C71_9', 'C79_3', 'C80', 'R90_0', 'SELLAR', 'DALL',
+          'C71', 'D33_012']   # C71 and D33.0-D33.2: anatomically matched analysis (revision, deviations table, entry 26)
 WINDOW = (2000, 2023)          # years whose age formats fix each country's age grid
 BASE_L = (2003, 2005)
 END_L = (2020, 2022)

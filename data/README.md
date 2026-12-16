@@ -2,7 +2,7 @@
 
 The analysis uses only published aggregate data. None of the source files are included in this repository, because they are distributed by their publishers under their own terms. This file lists each source, the files the scripts expect, how to obtain them and the dates on which the files used for the published analysis were downloaded.
 
-All files go under `data/raw/`, in the subfolders given below. The download scripts in `scripts/` create these folders and write the files with the expected names; `./run_all.sh --fetch` runs all of them. `data/SHA256SUMS_raw_inputs.txt` contains the SHA-256 checksums of the files used for the published analysis (78 files). From the repository root:
+All files go under `data/raw/`, in the subfolders given below. The download scripts in `scripts/` create these folders and write the files with the expected names; `./run_all.sh --fetch` runs all of them. `data/SHA256SUMS_raw_inputs.txt` contains the SHA-256 checksums of the files used for the published analysis (82 files). From the repository root:
 
 ```
 sha256sum -c data/SHA256SUMS_raw_inputs.txt
@@ -21,6 +21,8 @@ The scripts do not require the checksums to match, except `02c_fetch_registries.
 | Eurostat reference metadata on causes of death, with annexes | `metadata/` | `02b_fetch_unwpp_metadata.py` | 30 October 2026 | yes |
 | Office for National Statistics (ONS), cancer registrations, England, 2009–2017, and population estimates | `registry_england/` | `02c_fetch_registries.py` | 30 October 2026 | unlikely (archived releases) |
 | Belgian Cancer Registry, report on CNS tumours in adults, 2004–2020 | `registry_belgium/` | `02c_fetch_registries.py` | 30 October 2026 | unlikely (published report) |
+| ONS: deaths of usual residents of England by cause, sex and age (Nomis NM_161_1, 2013–2023); UK mid-year population estimates (Nomis NM_2002_1, 2001–2023) | `ons_nomis/` | `02d_fetch_ons.py` | 16 December 2026 | yes (live datasets, revised estimates) |
+| ONS record-level dual-coding datasets, England and Wales (2012: NCHS software and Iris; 2017: Iris 4.2.3 and MUSE 5.5) | `ons_bridge/` | `02d_fetch_ons.py` | 16 December 2026 | unlikely (archived datasets) |
 | Coding changes in the UK and Germany (authors' compilation) | `metadata/additional_coding_changes.csv` | included in this repository | | |
 
 Each download script writes an `ACCESSED.txt` file with the date and time of download.
@@ -82,6 +84,13 @@ Belgian Cancer Registry. Primary brain and other central nervous system tumours 
 - Landing page: https://kankerregister.org/en/publicaties/primary-brain-and-other-central-nervous-system-tumours-adults-belgium-2004-2020
 - File: https://kankerregister.org/sites/default/files/2024/bcrpub_neuroonco_en_0.pdf, saved as `registry_belgium/bcr_cns_adults_2004_2020.pdf`.
 - `17f_registry_belgium.py` reads appendix V (new diagnoses by location, behaviour and incidence year) and appendix VI (five-year relative survival) from the text layer with `pdftotext -layout`.
+
+## 7. Office for National Statistics: deaths of residents of England, UK population estimates and dual-coding datasets
+
+- Deaths of usual residents of England by underlying cause (C70, C71, C72, D32, D33, D42, D43 and the subcodes C71.9, D33.0–D33.2, D43.0–D43.2), sex and age group, registration years 2013–2023, from the Nomis API (dataset NM_161_1, https://www.nomisweb.co.uk/datasets/mortsa); saved as `ons_nomis/mortsa_england_cns.csv`. Used for the registry comparison for England with deaths and registrations for the same geography.
+- Mid-year population estimates for the United Kingdom by sex and single year of age, 2001–2023, from the Nomis API (dataset NM_2002_1); saved as `ons_nomis/mye_uk_single_age.csv`. Used in sensitivity analysis S12. ONS revises these estimates (the current series is rebased on the 2021 Census).
+- Dual-coding datasets: https://www.ons.gov.uk/peoplepopulationandcommunity/birthsdeathsandmarriages/deaths/datasets/datasetofdualcodeddataicd10nchsandiris (saved as `ons_bridge/ons_dualcoding_2012_nchs_iris.xls`) and https://www.ons.gov.uk/peoplepopulationandcommunity/birthsdeathsandmarriages/deaths/datasets/allcausesofdeathrecordedonthedeathcertificatecodediniris423andmuse55 (saved as `ons_bridge/ons_dualcoding_2017_iris423_muse55.xlsx`).
+- Downloaded by `02d_fetch_ons.py` (Python standard library only). Open Government Licence v3.0.
 
 ## Sources assessed and not used
 

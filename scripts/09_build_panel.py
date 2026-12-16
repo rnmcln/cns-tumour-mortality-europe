@@ -22,6 +22,12 @@ Rules (protocol section 4)
 - UK denominators: ONS mid-year populations as reported to WHO; 2021 and 2022 (missing) and 2018
   (incomplete in the WHO file, about 1.9 million persons short; deviations table, entry 1) interpolated
   geometrically by age and sex between the neighbouring years with data.
+- UK sensitivity denominator (revision, deviations table, entry 29): current ONS mid-year estimates for the UK by sex and
+  single year of age from Nomis (data/raw/ons_nomis/mye_uk_single_age.csv, 2001-2023), column pop_ons. These
+  estimates are rebased on the 2021 Census and therefore differ from the earlier vintage reported to WHO.
+- Germany 2021-2022 audit (revision): allocated deaths are checked against the bounds implied by the suppressed
+  cells (each suppressed cause-age cell holds 0 to 2 deaths) and the allocated subgroups are reconciled with
+  their parent group (audit/germany_allocation_bounds.csv, germany_allocation_reconciliation.csv).
 """
 import zipfile
 
@@ -56,6 +62,11 @@ def elementary_group(cause):
         out.append({'D432': 'D43_2', 'D430': 'D43_01', 'D431': 'D43_01'}.get(cause, 'D43_OTH'))
     if cause == 'C719':
         out.append('C71_9')
+    # brain-specific groups for the anatomically matched analysis (revision, deviations table, entry 26)
+    if c3 == 'C71':
+        out.append('C71')
+    if cause in ('D330', 'D331', 'D332'):
+        out.append('D33_012')
     if cause[:4] in ('C793',):
         out.append('C79_3')
     if c3 == 'C80':
@@ -93,7 +104,7 @@ def who_deaths():
     long['suppressed'] = long.deaths.isna() & long.Deaths1.notna() & (long.geo == 'DE') & (long.Year >= 2021) \
         & ~((long.Frmat == '01') & long.col.isin(['Deaths24', 'Deaths25']))
     agg = long.groupby(['geo', 'Year', 'Sex', 'grp', 'age'], as_index=False).agg(
-        deaths=('deaths', 'sum'), suppressed=('suppressed', 'any'))
+        deaths=('deaths', 'sum'), suppressed=('suppressed', 'any'), n_suppressed=('suppressed', 'sum'))
     tot = d.groupby(['geo', 'Year', 'Sex', 'grp'], as_index=False).Deaths1.sum()
     fmt = d.groupby(['geo', 'Year']).agg(frmat=('Frmat', 'first'), icd_list=('List', 'first')).reset_index()
     return agg, tot, fmt
@@ -122,8 +133,51 @@ def fill_germany(agg, tot):
         log.append({'year': y, 'sex': s, 'group': g, 'all_ages_total': t, 'sum_of_cells': t - diff,
                     'allocated': diff, 'n_cells': len(cand), 'rule': rule})
     pd.DataFrame(log).to_csv(AUD / 'germany_2021_2022_allocation.csv', index=False)
+    audit_germany(agg)
     # deaths in rows whose all-ages total is itself suppressed (fewer than 3 deaths): count rows only
     return agg
+
+
+def audit_germany(agg):
+    """Allocated deaths against cell bounds (0-2 deaths per suppressed cause-age cell) and subgroup reconciliation."""
+    de = agg[(agg.geo == 'DE') & (agg.Year >= 2021)].copy()
+    vis = de.deaths.copy()
+    # visible part = deaths minus allocated; recover it from the long data is not needed: the upper bound of a
+    # group-age cell is its visible deaths plus 2 per suppressed cause cell
+    rows = []
+    long_vis = _DE_VISIBLE.set_index(['Year', 'Sex', 'grp', 'age']).deaths
+    for _, r in de.iterrows():
+        v = long_vis.get((r.Year, r.Sex, r.grp, r.age), 0.0)
+        alloc = r.deaths - v
+        ub = 2 * r.n_suppressed
+        rows.append({'year': r.Year, 'sex': r.Sex, 'group': r.grp, 'age': r.age, 'visible': v, 'allocated': alloc,
+                     'n_suppressed_cells': int(r.n_suppressed), 'upper_bound_allocated': ub,
+                     'exceeds_bound': bool(alloc > ub + 1e-9)})
+    b = pd.DataFrame(rows)
+    b.to_csv(AUD / 'germany_allocation_bounds.csv', index=False)
+    summ = b.groupby('group').agg(cells=('age', 'size'), cells_allocated=('allocated', lambda x: (x > 1e-9).sum()),
+                                  cells_exceeding=('exceeds_bound', 'sum'), allocated=('allocated', 'sum'),
+                                  excess=('allocated', lambda x: 0.0)).reset_index()
+    exc = b[b.exceeds_bound].groupby('group').apply(lambda t: (t.allocated - t.upper_bound_allocated).sum(),
+                                                     include_groups=False)
+    summ['excess'] = summ.group.map(exc).fillna(0.0)
+    summ.to_csv(AUD / 'germany_allocation_bounds_summary.csv', index=False)
+    piv = de.pivot_table(index=['Year', 'Sex', 'age'], columns='grp', values='deaths', fill_value=0)
+    rec = []
+    for parent, kids in {'D43': ['D43_2', 'D43_01', 'D43_OTH'], 'MAL': ['MAL_UNSPEC', 'MAL_SPEC4', 'MAL_3CHAR']}.items():
+        if parent == 'MAL':
+            continue                                   # MAL is not partitioned into allocated subgroups
+        k = piv[[c for c in kids if c in piv.columns]].sum(axis=1)
+        diff = piv[parent] - k
+        rec.append({'parent': parent, 'children': '+'.join(kids), 'sum_abs_diff_cells': float(diff.abs().sum()),
+                    'max_abs_diff_cell': float(diff.abs().max()), 'total_parent': float(piv[parent].sum()),
+                    'total_children': float(k.sum())})
+    for parent, kid in [('MAL', 'C71'), ('MAL', 'C71_9')]:
+        if kid in piv.columns:
+            rec.append({'parent': parent, 'children': kid + ' (subset)', 'sum_abs_diff_cells': float((piv[kid] > piv[parent] + 1e-9).sum()),
+                        'max_abs_diff_cell': float((piv[kid] - piv[parent]).clip(lower=0).max()),
+                        'total_parent': float(piv[parent].sum()), 'total_children': float(piv[kid].sum())})
+    pd.DataFrame(rec).to_csv(AUD / 'germany_allocation_reconciliation.csv', index=False)
 
 
 def suppressed_totals():
@@ -249,6 +303,17 @@ def interpolate_uk(pw, grid):
     return out
 
 
+def ons_mye_uk(grid):
+    """Current ONS mid-year estimates for the UK (Nomis NM_2002_1), single years 0-89 and 90+, to the UK grid."""
+    m = pd.read_csv(RAW / 'ons_nomis' / 'mye_uk_single_age.csv')
+    m['age'] = m.C_AGE - 101                          # 101 = age 0, ..., 191 = 90+
+    gr = np.array(grid)
+    m['age'] = gr[np.searchsorted(gr, m.age.to_numpy(), side='right') - 1]
+    out = m.groupby(['DATE', 'GENDER', 'age'], as_index=False).OBS_VALUE.sum()
+    out = out.rename(columns={'DATE': 'year', 'GENDER': 'Sex', 'OBS_VALUE': 'pop_ons'}).assign(geo='UK')
+    return out[['geo', 'year', 'Sex', 'age', 'pop_ons']]
+
+
 def eurostat_deaths(py):
     e = pd.read_csv(RAW / 'eurostat' / 'hlth_cd_aro.csv.gz').rename(columns={'geo\\TIME_PERIOD': 'geo'})
     e = e[e.geo.isin(COUNTRIES) & e.sex.isin(['M', 'F', 'T']) & (e.resid == 'TOT_IN') & (e.unit == 'NR')]
@@ -280,8 +345,10 @@ def eurostat_deaths(py):
 
 
 def main():
+    global _DE_VISIBLE
     agg, tot, fmt = who_deaths()
     fmt.to_csv(AUD / 'who_formats_lists.csv', index=False)
+    _DE_VISIBLE = agg[(agg.geo == 'DE') & (agg.Year >= 2021)][['Year', 'Sex', 'grp', 'age', 'deaths']].copy()
     agg = fill_germany(agg, tot)
     suppressed_totals()
     py, opn = eurostat_person_years()
@@ -298,11 +365,12 @@ def main():
     uk = interpolate_uk(pw, grids['UK'])
     panel = wide.merge(pyg, on=['geo', 'year', 'Sex', 'age'], how='left') \
                 .merge(pwg, on=['geo', 'year', 'Sex', 'age'], how='left') \
-                .merge(uk, on=['geo', 'year', 'Sex', 'age'], how='left')
+                .merge(uk, on=['geo', 'year', 'Sex', 'age'], how='left') \
+                .merge(ons_mye_uk(grids['UK']), on=['geo', 'year', 'Sex', 'age'], how='left')
     panel['pop'] = np.where(panel.geo == 'UK', panel.pop_uk, panel.pop_es)
     panel = panel.merge(fmt.rename(columns={'Year': 'year'}), on=['geo', 'year'], how='left')
     panel = panel.rename(columns={'Sex': 'sex'}).sort_values(['geo', 'year', 'sex', 'age'])
-    panel = panel[['geo', 'year', 'sex', 'age', 'frmat', 'icd_list'] + GROUPS + ['pop', 'pop_es', 'pop_who', 'pop_uk']]
+    panel = panel[['geo', 'year', 'sex', 'age', 'frmat', 'icd_list'] + GROUPS + ['pop', 'pop_es', 'pop_who', 'pop_uk', 'pop_ons']]
     panel.to_csv(PROCESSED / 'panel_who.csv.gz', index=False, compression={'method': 'gzip', 'mtime': 0})
     # denominator availability by country-year
     av = panel.groupby(['geo', 'year']).agg(deaths_all=('ALL', 'sum'), pop=('pop', lambda s: s.notna().all()))

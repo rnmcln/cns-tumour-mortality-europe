@@ -270,6 +270,11 @@ def main():
     pde.loc[m, 'MAL_es'] = np.where(w_ > 0, tot * pde.loc[m, 'MAL'] / w_, tot / n_)
     pde['MAL'] = np.where(pde.MAL_es.notna(), pde.MAL_es, pde.MAL)
     sens.append(run_spec(pde, L, BASE_L, END_L, 'Germany 2021-2022 malignant from Eurostat'))
+    # S12 (deviations table, entry 29): UK denominators from the current ONS mid-year estimates (rebased on the 2021
+    # Census) in every year, replacing the WHO-reported series and the interpolated values for 2018, 2021 and 2022
+    pons = p.copy()
+    pons['pop'] = np.where(pons.geo == 'UK', pons.pop_ons, pons['pop'])
+    sens.append(run_spec(pons, L, BASE_L, END_L, 'S12 UK current ONS mid-year estimates'))
     pd.concat(sens, ignore_index=True).to_csv(TAB / 'decomp_sensitivity.csv', index=False)
 
     ch = chained(p, L)
