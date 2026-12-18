@@ -109,6 +109,7 @@ The pipeline writes tables to `output/tables/`, model objects to `output/models/
 
 ## Version history
 
+- 1.2.1 (18 December 2026): corrected the reference year in the note for Germany in `data/raw/metadata/additional_coding_changes.csv` (Eckert 2019 reports 2017, not 2019) and updated its checksum. The note is not used by any script; outputs are unchanged.
 - 1.2.0 (16 December 2026): new study title; paired contrasts of rate changes and ranks for 2017–2019 (`17g_revision_analyses.py`); anatomically matched outcomes (panel groups `C71` and `D33_012`); age-standardised code composition; registry comparison with deaths of residents of England (ONS Nomis); bridge-coding transitions from the ONS dual-coding datasets (`17h_bridge_coding.py`); sensitivity analysis S12 with current ONS mid-year estimates for the UK; audit of the allocation of suppressed German deaths; figures renumbered (`fig1_comparisons`, `fig2_overview`, `fig3_code_groups`). Existing outputs are unchanged.
 
 ## Licence
